@@ -1,0 +1,75 @@
+# CI-only branch workflow. Never merged into library-reads-accept-api-keys.
+# Runs the storyteller-web database tests that no other fork workflow runs:
+# a MySQL service on the socket the test harness expects (/tmp/mysql.sock),
+# no secrets, no deploy.
+name: CI-only library route tests
+
+on:
+  push:
+    branches: [ci-library-route-tests]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-library-route-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  route-tests:
+    name: library route tests (MySQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services:
+      test-mysql:
+        image: mysql:8.4.11
+        command: >-
+          --skip-networking --mysqlx=OFF
+          --socket=/var/run/mysqld/mysqld.sock --pid-file=/var/run/mysqld/mysqld.pid
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_ROOT_HOST: localhost
+        volumes:
+          - /tmp/craft-sonar-mysql:/var/run/mysqld
+        options: >-
+          --health-cmd="grep -qx 1 /var/run/mysqld/mysqld.pid && mysqladmin --socket=/var/run/mysqld/mysqld.sock ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      # storyteller-web compiles only against the committed .sqlx metadata.
+      SQLX_OFFLINE: "true"
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential cmake libasound2-dev libclang-dev libfontconfig1-dev libssl-dev pkg-config
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.93.0 --profile minimal
+          rustup default 1.93.0
+          rustc --version
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Link the MySQL socket the test harness uses
+        run: |
+          socket=/tmp/craft-sonar-mysql/mysqld.sock
+          for _ in $(seq 1 60); do test -S "$socket" && break; sleep 2; done
+          test -S "$socket"
+          ln -sf "$socket" /tmp/mysql.sock
+          mysql --socket=/tmp/mysql.sock -uroot -e "SELECT VERSION();"
+
+      - name: Library route tests
+        run: cargo test --locked -p storyteller-web library_read_routes_tests -- --nocapture
+
+      - name: API key lookup tests
+        run: cargo test --locked -p storyteller-web require_any_session_or_key -- --nocapture
