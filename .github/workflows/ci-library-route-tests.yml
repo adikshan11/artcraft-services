@@ -40,6 +40,9 @@ jobs:
     env:
       # storyteller-web compiles only against the committed .sqlx metadata.
       SQLX_OFFLINE: "true"
+      # The lookup tests read this URL (mysql_testing::pool). The service has no TCP listener,
+      # so the URL points at the socket. The helper creates artcraft_test and applies migrations.
+      ARTCRAFT_TEST_DATABASE_URL: "mysql://root@localhost/artcraft_test?socket=/tmp/mysql.sock&ssl-mode=DISABLED"
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
     steps:
